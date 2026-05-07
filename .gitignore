@@ -1,0 +1,67 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg-link
+pip-wheel-metadata/
+.installed.cfg
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+vault/.ssm-secrets.yml
+vault/secrets.yml
+*.vault
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Pytest / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+*.log
+reports/
+
+# SQLite databases
+*.db
+*.db-shm
+*.db-wal
+
+# Node (token-flow-ui etc)
+node_modules/
+npm-debug.log*
+
+# Build artifacts
+*.tar.gz
+*.zip
+*.xz
+
+# Ansible
+*.retry
+vault/.ssm-secrets.yml
+
+# Blender (generated .blend files — regenerate via scripts)
+/tmp/test-renders/
+
+# AWS
+.aws/

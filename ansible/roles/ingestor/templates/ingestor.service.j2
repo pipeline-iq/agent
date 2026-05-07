@@ -1,0 +1,26 @@
+[Unit]
+Description=Pipeline-IQ Ingestor Agent
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ service_user }}
+Group={{ service_user }}
+WorkingDirectory={{ install_dir }}
+EnvironmentFile={{ install_dir }}/.env
+ExecStart={{ venv_dir }}/bin/ingestor start
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ingestor
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths={{ data_dir }} {{ install_dir }}
+
+[Install]
+WantedBy=multi-user.target

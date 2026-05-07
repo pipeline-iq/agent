@@ -1,0 +1,29 @@
+---
+# defaults/main.yml — ingestor role defaults
+
+agent_id: "{{ inventory_hostname }}"
+registry_url: "http://localhost:8200"
+registry_api_key: ""
+mcp_api_key: ""
+
+summarizer_backend: "ollama"
+ollama_url: "http://localhost:11434"
+ollama_model: "llama3:8b"
+anthropic_api_key: ""
+
+enabled_collectors: "journald,file,metrics"
+file_globs: "/var/log/app/*.log"
+
+run_interval_seconds: 60
+ingestor_http_port: 8300
+
+cloudwatch_enabled: "false"
+cloudwatch_log_groups: ""
+aws_region: "us-west-2"
+
+log_level: "info"
+service_user: "ingestor"
+
+install_dir: "/opt/ingestor-agent"
+data_dir: "/var/lib/ingestor"
+venv_dir: "/opt/ingestor-agent/venv"

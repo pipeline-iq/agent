@@ -1,0 +1,20 @@
+---
+- name: Provision ingestor agent
+  hosts: "{{ target | default('localhost') }}"
+  become: true
+  connection: "{{ ansible_connection | default('local') }}"
+
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+
+  pre_tasks:
+    - name: Gather facts
+      ansible.builtin.setup:
+      tags: always
+
+  roles:
+    - role: ../../pipeline-iq/ansible/roles/common
+      when: install_common | default(true)
+    - ingestor
+
+  tags: [ingestor, deploy]
