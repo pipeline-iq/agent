@@ -40,6 +40,24 @@ CREATE TABLE IF NOT EXISTS cursor_state (
     updated_at  TEXT DEFAULT (datetime('now')),
     PRIMARY KEY (collector, source)
 );
+
+CREATE TABLE IF NOT EXISTS playbook_executions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    playbook_id     TEXT    NOT NULL,
+    tool            TEXT    NOT NULL,
+    capability      TEXT    NOT NULL,
+    exit_code       INTEGER,
+    stdout          TEXT,
+    stderr          TEXT,
+    duration_ms     INTEGER,
+    dry_run         INTEGER DEFAULT 0,
+    executed        INTEGER DEFAULT 0,
+    skipped_reason  TEXT,
+    created_at      TEXT    DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_exec_tool    ON playbook_executions(tool);
+CREATE INDEX IF NOT EXISTS idx_exec_created ON playbook_executions(created_at);
 """
 
 

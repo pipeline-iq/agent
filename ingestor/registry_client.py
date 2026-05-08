@@ -56,7 +56,7 @@ class RegistryClient:
             :class:`RegistryUnavailableError`: If the registry is unreachable
                 or returns a non-2xx response.
         """
-        url = f"{self.registry_url}/route/{capability}"
+        url = f"{self.registry_url}/v1/route/{capability}"
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 resp = await client.get(url, headers=self._headers())
@@ -75,13 +75,61 @@ class RegistryClient:
                 f"Registry returned {exc.response.status_code} for {url}"
             ) from exc
 
+    async def get_route_for_role(self, node_role: str, classification: str) -> dict:
+        """Resolve a route using server-side routing rules.
+
+        Calls ``GET /route?role=<node_role>&classification=<classification>``.
+        The registry looks up its central ``/routing/rules`` table in etcd,
+        resolves the capability, then returns the MCP endpoint — same shape
+        as :meth:`get_route` but with ``capability`` resolved server-side.
+
+        Args:
+            node_role:      Role of this node (render|storage|license|generic).
+            classification: Chunk classification from the scorer
+                            (logs.error|logs.warn|metrics.alert|logs.info).
+
+        Returns:
+            Dict::
+
+                {
+                    "instance_id": str,
+                    "address": str,
+                    "port": int,
+                    "capability": str,   # resolved by registry
+                }
+
+        Raises:
+            :class:`RegistryUnavailableError`: If the registry is unreachable,
+                returns a non-2xx response, or has no rule for the combination.
+        """
+        url = f"{self.registry_url}/v1/route"
+        params = {"role": node_role, "classification": classification}
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                resp = await client.get(url, params=params, headers=self._headers())
+                if resp.status_code == 404:
+                    raise RegistryUnavailableError(
+                        f"No routing rule for role='{node_role}' "
+                        f"classification='{classification}'"
+                    )
+                resp.raise_for_status()
+                return resp.json()
+        except httpx.RequestError as exc:
+            raise RegistryUnavailableError(
+                f"Registry unreachable at {self.registry_url}: {exc}"
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            raise RegistryUnavailableError(
+                f"Registry returned {exc.response.status_code} for {url}"
+            ) from exc
+
     async def is_available(self) -> bool:
         """Perform a quick health check against the registry ``/health`` endpoint.
 
         Returns:
             ``True`` if the registry responds with HTTP 2xx; ``False`` otherwise.
         """
-        url = f"{self.registry_url}/health"
+        url = f"{self.registry_url}/health"  # health is at root, no /v1 prefix
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 resp = await client.get(url, headers=self._headers())

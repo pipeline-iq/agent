@@ -1,0 +1,128 @@
+---
+# tasks/windows.yml — NSSM Windows Service deployment
+#
+# Installs ingestor-agent as a Windows service using NSSM (Non-Sucking Service Manager).
+# Requires:
+#   - WinRM connectivity (ansible_connection: winrm or psrp)
+#   - ansible_user with local admin rights
+#   - Python 3.11+ already installed (or chocolatey available)
+
+- name: Install Python via Chocolatey (Windows)
+  chocolatey.chocolatey.win_chocolatey:
+    name: python311
+    state: present
+  when: win_install_python | default(true)
+  tags: [ingestor, setup]
+
+- name: Install NSSM via Chocolatey (Windows)
+  chocolatey.chocolatey.win_chocolatey:
+    name: nssm
+    state: present
+  tags: [ingestor, setup]
+
+- name: Create install directory (Windows)
+  ansible.windows.win_file:
+    path: "{{ win_install_dir }}"
+    state: directory
+  tags: [ingestor, setup]
+
+- name: Create data directory (Windows)
+  ansible.windows.win_file:
+    path: "{{ win_data_dir }}"
+    state: directory
+  tags: [ingestor, setup]
+
+- name: Create log directory (Windows)
+  ansible.windows.win_file:
+    path: "{{ win_log_dir }}"
+    state: directory
+  tags: [ingestor, setup]
+
+- name: Copy source code to install directory (Windows)
+  ansible.windows.win_copy:
+    src: "{{ playbook_dir }}/../../"
+    dest: "{{ win_install_dir }}\\"
+  notify: restart ingestor windows
+  tags: [ingestor, deploy]
+
+- name: Create Python virtualenv (Windows)
+  ansible.windows.win_command:
+    cmd: python -m venv "{{ win_venv_dir }}"
+    creates: "{{ win_venv_dir }}\\Scripts\\python.exe"
+  tags: [ingestor, setup]
+
+- name: Install Python dependencies (Windows)
+  ansible.windows.win_command:
+    cmd: >
+      "{{ win_venv_dir }}\\Scripts\\pip.exe" install
+      -r "{{ win_install_dir }}\\requirements.txt"
+  notify: restart ingestor windows
+  tags: [ingestor, deploy]
+
+- name: Install ingestor-agent package (Windows)
+  ansible.windows.win_command:
+    cmd: >
+      "{{ win_venv_dir }}\\Scripts\\pip.exe" install
+      -e "{{ win_install_dir }}"
+  notify: restart ingestor windows
+  tags: [ingestor, deploy]
+
+- name: Template environment file (Windows)
+  ansible.windows.win_template:
+    src: ingestor.env.j2
+    dest: "{{ win_install_dir }}\\.env"
+  notify: restart ingestor windows
+  tags: [ingestor, config]
+
+- name: Template NSSM install script (Windows)
+  ansible.windows.win_template:
+    src: install-service.ps1.j2
+    dest: "{{ win_install_dir }}\\install-service.ps1"
+  tags: [ingestor, service]
+
+- name: Check if NSSM service already exists
+  ansible.windows.win_service:
+    name: "{{ win_service_name }}"
+  register: nssm_service_check
+  failed_when: false
+  tags: [ingestor, service]
+
+- name: Install NSSM service
+  ansible.windows.win_powershell:
+    script: "{{ win_install_dir }}\\install-service.ps1"
+  when: nssm_service_check.state is not defined
+  tags: [ingestor, service]
+
+- name: Configure NSSM service parameters
+  community.windows.win_nssm:
+    name: "{{ win_service_name }}"
+    application: "{{ win_venv_dir }}\\Scripts\\ingestor.exe"
+    arguments: start
+    app_directory: "{{ win_install_dir }}"
+    stdout_file: "{{ win_log_dir }}\\ingestor-stdout.log"
+    stderr_file: "{{ win_log_dir }}\\ingestor-stderr.log"
+    app_environment_extra:
+      - key: DOTENV_PATH
+        value: "{{ win_install_dir }}\\.env"
+    start_mode: auto
+    state: present
+  notify: restart ingestor windows
+  tags: [ingestor, service]
+
+- name: Ensure ingestor Windows service is running
+  ansible.windows.win_service:
+    name: "{{ win_service_name }}"
+    state: started
+    start_mode: auto
+  tags: [ingestor, service]
+
+- name: Wait for ingestor health endpoint (Windows)
+  ansible.windows.win_uri:
+    url: "http://localhost:{{ ingestor_http_port }}/health"
+    method: GET
+    status_code: 200
+  register: health_result
+  retries: 10
+  delay: 3
+  until: health_result.status_code == 200
+  tags: [ingestor, verify]

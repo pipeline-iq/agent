@@ -1,130 +1,31 @@
 ---
-# tasks/main.yml — ingestor role
+# tasks/main.yml — ingestor role — cross-platform entry point
+#
+# Detects OS family and delegates to the appropriate platform task file:
+#   linux.yml   → systemd   (Linux)
+#   macos.yml   → launchd   (macOS / Darwin)
+#   windows.yml → NSSM      (Windows)
 
-- name: Create service user
-  ansible.builtin.user:
-    name: "{{ service_user }}"
-    system: true
-    shell: /sbin/nologin
-    create_home: false
-  tags: [ingestor, setup]
+- name: Assert supported platform
+  ansible.builtin.assert:
+    that:
+      - ansible_system in ["Linux", "Darwin", "Win32NT"] or ansible_os_family == "Windows"
+    fail_msg: >
+      Unsupported platform: {{ ansible_system }} / {{ ansible_os_family }}.
+      ingestor-agent supports Linux (systemd), macOS (launchd), and Windows (NSSM).
+  tags: [ingestor, always]
 
-- name: Create install directory
-  ansible.builtin.file:
-    path: "{{ install_dir }}"
-    state: directory
-    owner: "{{ service_user }}"
-    group: "{{ service_user }}"
-    mode: "0755"
-  tags: [ingestor, setup]
+- name: Include Linux tasks (systemd)
+  ansible.builtin.include_tasks: linux.yml
+  when: ansible_system == "Linux"
+  tags: [ingestor]
 
-- name: Create data directory for SQLite
-  ansible.builtin.file:
-    path: "{{ data_dir }}"
-    state: directory
-    owner: "{{ service_user }}"
-    group: "{{ service_user }}"
-    mode: "0750"
-  tags: [ingestor, setup]
+- name: Include macOS tasks (launchd)
+  ansible.builtin.include_tasks: macos.yml
+  when: ansible_system == "Darwin"
+  tags: [ingestor]
 
-- name: Install Python 3 and pip
-  ansible.builtin.package:
-    name:
-      - python3
-      - python3-pip
-      - python3-venv
-      - rsync
-    state: present
-  tags: [ingestor, setup]
-
-- name: Create Python virtualenv
-  ansible.builtin.command:
-    cmd: python3 -m venv "{{ venv_dir }}"
-    creates: "{{ venv_dir }}/bin/python"
-  become_user: "{{ service_user }}"
-  tags: [ingestor, setup]
-
-- name: Sync source code to install directory
-  ansible.posix.synchronize:
-    src: "{{ playbook_dir }}/../../"
-    dest: "{{ install_dir }}/"
-    delete: false
-    recursive: true
-    rsync_opts:
-      - "--exclude=.git"
-      - "--exclude=__pycache__"
-      - "--exclude=*.pyc"
-      - "--exclude=.env"
-      - "--exclude=*.egg-info"
-      - "--exclude=dist"
-      - "--exclude=build"
-  notify: restart ingestor
-  tags: [ingestor, deploy]
-
-- name: Install Python dependencies
-  ansible.builtin.pip:
-    requirements: "{{ install_dir }}/requirements.txt"
-    virtualenv: "{{ venv_dir }}"
-    state: present
-  become_user: "{{ service_user }}"
-  notify: restart ingestor
-  tags: [ingestor, deploy]
-
-- name: Install ingestor-agent package
-  ansible.builtin.pip:
-    name: "{{ install_dir }}"
-    extra_args: "-e"
-    virtualenv: "{{ venv_dir }}"
-    state: present
-  become_user: "{{ service_user }}"
-  notify: restart ingestor
-  tags: [ingestor, deploy]
-
-- name: Template environment file
-  ansible.builtin.template:
-    src: ingestor.env.j2
-    dest: "{{ install_dir }}/.env"
-    owner: "{{ service_user }}"
-    group: "{{ service_user }}"
-    mode: "0600"
-  notify: restart ingestor
-  tags: [ingestor, config]
-
-- name: Template systemd service file
-  ansible.builtin.template:
-    src: ingestor.service.j2
-    dest: /etc/systemd/system/ingestor.service
-    owner: root
-    group: root
-    mode: "0644"
-  notify:
-    - reload systemd
-    - restart ingestor
-  tags: [ingestor, service]
-
-- name: Set ownership on install directory
-  ansible.builtin.file:
-    path: "{{ install_dir }}"
-    owner: "{{ service_user }}"
-    group: "{{ service_user }}"
-    recurse: true
-  tags: [ingestor, setup]
-
-- name: Enable and start ingestor service
-  ansible.builtin.systemd:
-    name: ingestor
-    enabled: true
-    state: started
-    daemon_reload: true
-  tags: [ingestor, service]
-
-- name: Wait for ingestor health endpoint
-  ansible.builtin.uri:
-    url: "http://localhost:{{ ingestor_http_port }}/health"
-    method: GET
-    status_code: 200
-  register: health_result
-  retries: 10
-  delay: 3
-  until: health_result.status == 200
-  tags: [ingestor, verify]
+- name: Include Windows tasks (NSSM service)
+  ansible.builtin.include_tasks: windows.yml
+  when: ansible_os_family == "Windows"
+  tags: [ingestor]

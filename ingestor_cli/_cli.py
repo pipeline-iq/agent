@@ -23,9 +23,15 @@ def _setup_logging(level: str = "info") -> None:
 
 
 def _load_env() -> None:
-    """Load .env from the current directory or /opt/ingestor-agent/.env."""
-    for candidate in (".env", "/opt/ingestor-agent/.env"):
-        if os.path.exists(candidate):
+    """Load .env — checks DOTENV_PATH env var first, then well-known paths."""
+    candidates = [
+        os.environ.get("DOTENV_PATH", ""),   # explicit override (install.sh / launchd / NSSM)
+        ".env",                               # current working directory
+        "/opt/pipeline-iq-agent/.env",           # Linux / macOS default install path
+        r"C:\PipelineIQ\pipeline-iq-agent\.env", # Windows default install path
+    ]
+    for candidate in candidates:
+        if candidate and os.path.exists(candidate):
             load_dotenv(candidate)
             break
 
@@ -149,6 +155,56 @@ def cmd_tail(args: argparse.Namespace) -> None:
         pass
 
 
+def cmd_pending(args: argparse.Namespace) -> None:
+    """List playbooks saved but not yet executed (pending operator review)."""
+    _load_env()
+    from ingestor.executor import PlaybookExecutor
+
+    async def _list() -> None:
+        executor = PlaybookExecutor()
+        items = await executor.list_pending()
+        if not items:
+            print("No pending playbooks.")
+            return
+        print(f"{'ID':<40} {'SIZE':>8}  {'CREATED'}")
+        print("-" * 72)
+        for item in items:
+            print(
+                f"{item['playbook_id']:<40} {item['size_bytes']:>6}B  {item['created_at']}"
+            )
+
+    asyncio.run(_list())
+
+
+def cmd_approve(args: argparse.Namespace) -> None:
+    """Manually approve and execute a pending playbook by ID."""
+    _load_env()
+    _setup_logging(os.environ.get("LOG_LEVEL", "info"))
+    from ingestor.executor import PlaybookExecutor
+
+    async def _approve() -> None:
+        executor = PlaybookExecutor()
+        try:
+            result = await executor.execute_pending(args.playbook_id)
+        except FileNotFoundError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+        if result.executed:
+            status = "✅ success" if result.success else "❌ failed"
+            print(
+                f"{status}  playbook_id={result.playbook_id}  "
+                f"exit_code={result.exit_code}  duration={result.duration_ms}ms"
+            )
+            if result.stderr:
+                print("\n--- stderr ---")
+                print(result.stderr)
+        else:
+            print(f"Skipped: {result.skipped_reason}")
+
+    asyncio.run(_approve())
+
+
 def cmd_test_dispatch(args: argparse.Namespace) -> None:
     """Collect + summarize + print the dispatch payload WITHOUT sending."""
     _load_env()
@@ -182,11 +238,28 @@ def cmd_test_dispatch(args: argparse.Namespace) -> None:
 
         summarized = await agent._summarizer.summarize_batch(chunks)
 
+        # Attempt live dispatch if registry is reachable; fall back to payload preview
+        registry_alive = await agent._registry_client.is_available()
+
         for i, sc in enumerate(summarized, 1):
-            capability = config.routing.get(sc.classification, "log.analysis.summarize")
-            payload = _build_payload(sc, capability, config.node_hostname)
             print(f"\n--- Chunk {i}/{len(summarized)} ({sc.classification}) ---")
-            print(json.dumps(payload, indent=2))
+            if registry_alive:
+                result = await agent._dispatcher.dispatch(sc)
+                capability = result.capability
+                status = "✅" if result.success else "❌"
+                print(f"  {status} {capability} → {result.mcp_instance_id} ({result.duration_ms}ms)")
+                if result.success:
+                    mcp_result = result.mcp_response.get("result", {})
+                    if mcp_result:
+                        for k, v in mcp_result.items():
+                            if k != "playbook_yaml":
+                                print(f"     {k}: {v}")
+                elif result.error:
+                    print(f"     error: {result.error}")
+            else:
+                capability = sc.classification  # fallback label
+                payload = _build_payload(sc, capability, config.node_hostname, config.node_role)
+                print(json.dumps(payload, indent=2))
 
     asyncio.run(_test())
 
@@ -217,6 +290,20 @@ def main() -> None:
         help="Collect + summarize + print payload WITHOUT dispatching",
     )
 
+    subparsers.add_parser(
+        "pending",
+        help="List playbooks saved but not yet executed (pending operator review)",
+    )
+
+    approve_parser = subparsers.add_parser(
+        "approve",
+        help="Manually approve and execute a pending playbook by ID",
+    )
+    approve_parser.add_argument(
+        "playbook_id",
+        help="Playbook ID (stem of the .yml file in pending-playbooks dir)",
+    )
+
     args = parser.parse_args()
 
     dispatch = {
@@ -226,6 +313,8 @@ def main() -> None:
         "run-once": cmd_run_once,
         "tail": cmd_tail,
         "test-dispatch": cmd_test_dispatch,
+        "pending": cmd_pending,
+        "approve": cmd_approve,
     }
     dispatch[args.command](args)
 

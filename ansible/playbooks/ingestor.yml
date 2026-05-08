@@ -1,20 +1,41 @@
 ---
-- name: Provision ingestor agent
+# ingestor.yml — Cross-platform ingestor-agent deployment
+#
+# Supports:
+#   Linux  → systemd service
+#   macOS  → launchd LaunchDaemon
+#   Windows → NSSM Windows service
+#
+# Usage:
+#   # Linux / macOS (local bootstrap)
+#   ansible-playbook playbooks/ingestor.yml \
+#     -i "localhost," --connection=local \
+#     -e registry_url=http://registry:8200
+#
+#   # Remote Linux nodes
+#   ansible-playbook playbooks/ingestor.yml \
+#     -i inventory/hosts.yml \
+#     -e registry_url=http://registry:8200 \
+#     --become
+#
+#   # Windows nodes (WinRM)
+#   ansible-playbook playbooks/ingestor.yml \
+#     -i inventory/hosts-windows.yml \
+#     -e registry_url=http://registry:8200
+
+- name: Discover site configuration
   hosts: "{{ target | default('localhost') }}"
-  become: true
+  become: false
   connection: "{{ ansible_connection | default('local') }}"
-
-  vars:
-    ansible_python_interpreter: /usr/bin/python3
-
-  pre_tasks:
-    - name: Gather facts
-      ansible.builtin.setup:
-      tags: always
-
   roles:
-    - role: ../../pipeline-iq/ansible/roles/common
-      when: install_common | default(true)
-    - ingestor
+    - role: ingestor-discover
+  when: ansible_os_family != "Windows"
+  tags: [discover]
 
-  tags: [ingestor, deploy]
+- name: Deploy ingestor agent
+  hosts: "{{ target | default('localhost') }}"
+  become: "{{ true if ansible_system == 'Linux' else false }}"
+  connection: "{{ ansible_connection | default('local') }}"
+  roles:
+    - ingestor
+  tags: [deploy]

@@ -1,0 +1,143 @@
+---
+# tasks/macos.yml — launchd deployment (macOS / Darwin)
+#
+# Installs ingestor-agent as a per-system LaunchDaemon
+# (runs at boot, managed by launchctl, logs to /var/log/ingestor/).
+#
+# Requires: brew (for Python if not present), sudo access for /Library/LaunchDaemons.
+
+- name: Ensure Homebrew is present (macOS)
+  ansible.builtin.stat:
+    path: /opt/homebrew/bin/brew
+  register: brew_arm
+  tags: [ingestor, setup]
+
+- name: Check Intel brew location
+  ansible.builtin.stat:
+    path: /usr/local/bin/brew
+  register: brew_intel
+  tags: [ingestor, setup]
+
+- name: Set brew binary fact
+  ansible.builtin.set_fact:
+    brew_bin: "{{ '/opt/homebrew/bin/brew' if brew_arm.stat.exists else '/usr/local/bin/brew' }}"
+  tags: [ingestor, setup]
+
+- name: Install Python via Homebrew
+  community.general.homebrew:
+    name: python@3.11
+    state: present
+    path: "{{ brew_bin | dirname }}"
+  when: brew_arm.stat.exists or brew_intel.stat.exists
+  tags: [ingestor, setup]
+
+- name: Find python3 binary
+  ansible.builtin.command: which python3.11
+  register: python3_path
+  changed_when: false
+  failed_when: false
+  tags: [ingestor, setup]
+
+- name: Set python binary fact
+  ansible.builtin.set_fact:
+    python_bin: "{{ python3_path.stdout | default('/usr/bin/python3') }}"
+  tags: [ingestor, setup]
+
+- name: Create install directory (macOS)
+  ansible.builtin.file:
+    path: "{{ macos_install_dir }}"
+    state: directory
+    owner: root
+    group: wheel
+    mode: "0755"
+  tags: [ingestor, setup]
+
+- name: Create data directory (macOS)
+  ansible.builtin.file:
+    path: "{{ macos_data_dir }}"
+    state: directory
+    owner: root
+    group: wheel
+    mode: "0750"
+  tags: [ingestor, setup]
+
+- name: Create log directory (macOS)
+  ansible.builtin.file:
+    path: /var/log/ingestor
+    state: directory
+    owner: root
+    group: wheel
+    mode: "0755"
+  tags: [ingestor, setup]
+
+- name: Sync source code to install directory (macOS)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../"
+    dest: "{{ macos_install_dir }}/"
+    owner: root
+    group: wheel
+    mode: preserve
+  notify: restart ingestor macos
+  tags: [ingestor, deploy]
+
+- name: Create Python virtualenv (macOS)
+  ansible.builtin.command:
+    cmd: "{{ python_bin }} -m venv {{ macos_venv_dir }}"
+    creates: "{{ macos_venv_dir }}/bin/python"
+  tags: [ingestor, setup]
+
+- name: Install Python dependencies (macOS)
+  ansible.builtin.pip:
+    requirements: "{{ macos_install_dir }}/requirements.txt"
+    virtualenv: "{{ macos_venv_dir }}"
+    state: present
+  notify: restart ingestor macos
+  tags: [ingestor, deploy]
+
+- name: Install ingestor-agent package (macOS)
+  ansible.builtin.pip:
+    name: "{{ macos_install_dir }}"
+    extra_args: "-e"
+    virtualenv: "{{ macos_venv_dir }}"
+    state: present
+  notify: restart ingestor macos
+  tags: [ingestor, deploy]
+
+- name: Template environment file (macOS)
+  ansible.builtin.template:
+    src: ingestor.env.j2
+    dest: "{{ macos_install_dir }}/.env"
+    owner: root
+    group: wheel
+    mode: "0600"
+  notify: restart ingestor macos
+  tags: [ingestor, config]
+
+- name: Template launchd plist
+  ansible.builtin.template:
+    src: com.pipeline-iq.ingestor.plist.j2
+    dest: /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist
+    owner: root
+    group: wheel
+    mode: "0644"
+  notify: restart ingestor macos
+  tags: [ingestor, service]
+
+- name: Load launchd daemon
+  ansible.builtin.command:
+    cmd: launchctl load -w /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist
+  register: launchctl_load
+  changed_when: launchctl_load.rc == 0
+  failed_when: launchctl_load.rc != 0 and 'already loaded' not in launchctl_load.stderr
+  tags: [ingestor, service]
+
+- name: Wait for ingestor health endpoint (macOS)
+  ansible.builtin.uri:
+    url: "http://localhost:{{ ingestor_http_port }}/health"
+    method: GET
+    status_code: 200
+  register: health_result
+  retries: 10
+  delay: 3
+  until: health_result.status == 200
+  tags: [ingestor, verify]

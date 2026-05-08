@@ -1,29 +1,48 @@
 ---
-# defaults/main.yml — ingestor role defaults
+# defaults/main.yml — ingestor role defaults (all platforms)
 
+# ── Agent identity ────────────────────────────────────────────────────────────
 agent_id: "{{ inventory_hostname }}"
 registry_url: "http://localhost:8200"
 registry_api_key: ""
 mcp_api_key: ""
 
+# ── AI runtimes ───────────────────────────────────────────────────────────────
 summarizer_backend: "ollama"
 ollama_url: "http://localhost:11434"
 ollama_model: "llama3:8b"
 anthropic_api_key: ""
 
+# ── Collector settings ────────────────────────────────────────────────────────
 enabled_collectors: "journald,file,metrics"
 file_globs: "/var/log/app/*.log"
-
 run_interval_seconds: 60
 ingestor_http_port: 8300
 
+# ── CloudWatch ────────────────────────────────────────────────────────────────
 cloudwatch_enabled: "false"
 cloudwatch_log_groups: ""
 aws_region: "us-west-2"
 
+# ── Logging ───────────────────────────────────────────────────────────────────
 log_level: "info"
-service_user: "ingestor"
 
+# ── Linux paths ───────────────────────────────────────────────────────────────
+service_user: "ingestor"
 install_dir: "/opt/ingestor-agent"
 data_dir: "/var/lib/ingestor"
 venv_dir: "/opt/ingestor-agent/venv"
+
+# ── macOS paths ───────────────────────────────────────────────────────────────
+macos_install_dir: "/opt/ingestor-agent"
+macos_data_dir: "/var/lib/ingestor"
+macos_venv_dir: "/opt/ingestor-agent/venv"
+macos_log_dir: "/var/log/ingestor"
+
+# ── Windows paths ─────────────────────────────────────────────────────────────
+win_service_name: "PipelineIQIngestor"
+win_install_dir: 'C:\PipelineIQ\ingestor-agent'
+win_venv_dir: 'C:\PipelineIQ\ingestor-agent\venv'
+win_data_dir: 'C:\PipelineIQ\ingestor-agent\data'
+win_log_dir: 'C:\PipelineIQ\ingestor-agent\logs'
+win_install_python: true

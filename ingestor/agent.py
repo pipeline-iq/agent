@@ -17,6 +17,7 @@ from ingestor.collectors.journald import JournaldCollector
 from ingestor.collectors.metrics import MetricsCollector
 from ingestor.collectors.syslog import SyslogCollector
 from ingestor.dispatcher import Dispatcher, DispatchResult
+from ingestor.executor import PlaybookExecutor
 from ingestor.pipeline.chunker import chunk_items
 from ingestor.pipeline.summarizer import Summarizer
 from ingestor.registry_client import RegistryClient
@@ -54,24 +55,13 @@ class AgentConfig:
         default_factory=lambda: ["journald", "file", "metrics"]
     )
 
-    # Summarization
-    summarize_enabled: bool = True
-    summarizer_backend: str = "ollama"
-    ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3:8b"
-    anthropic_api_key: str = ""
-
     # Chunking
     chunk_size_tokens: int = 4000
     max_chunks_per_cycle: int = 50
 
-    # Routing
-    routing: dict[str, str] = field(default_factory=lambda: {
-        "logs.error": "ansible.playbook.generate",
-        "logs.warn": "log.analysis.summarize",
-        "metrics.alert": "ansible.playbook.generate",
-        "logs.info": "log.analysis.summarize",
-    })
+    # Node role — used by registry to resolve capability routing.
+    # Valid values: render | storage | license | generic
+    node_role: str = "generic"
 
     # File collector globs (semicolon-separated in env)
     file_globs: list[str] = field(
@@ -88,6 +78,9 @@ class AgentConfig:
 
     # Database
     db_path: str = "~/.openclaw/data/ingestor.db"
+
+    # Playbook execution mode
+    execution_mode: str = "auto"   # auto | manual | dry_run | off
 
     # Logging
     log_level: str = "info"
@@ -118,11 +111,7 @@ class AgentConfig:
             registry_api_key=os.environ.get("REGISTRY_API_KEY", ""),
             run_interval_seconds=_int("RUN_INTERVAL_SECONDS", 60),
             enabled_collectors=_list("ENABLED_COLLECTORS", "journald,file,metrics"),
-            summarize_enabled=_bool("SUMMARIZE_ENABLED", True),
-            summarizer_backend=os.environ.get("SUMMARIZER_BACKEND", "ollama"),
-            ollama_url=os.environ.get("OLLAMA_URL", "http://localhost:11434"),
-            ollama_model=os.environ.get("OLLAMA_MODEL", "llama3:8b"),
-            anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
+            node_role=os.environ.get("NODE_ROLE", "generic"),
             chunk_size_tokens=_int("CHUNK_SIZE_TOKENS", 4000),
             max_chunks_per_cycle=_int("MAX_CHUNKS_PER_CYCLE", 50),
             file_globs=_list("FILE_GLOBS", "/var/log/app/*.log", sep=";"),
@@ -131,6 +120,7 @@ class AgentConfig:
             aws_region=os.environ.get("AWS_REGION", "us-west-2"),
             http_port=_int("HTTP_PORT", 8300),
             db_path=os.environ.get("DB_PATH", "~/.openclaw/data/ingestor.db"),
+            execution_mode=os.environ.get("EXECUTION_MODE", "auto"),
             log_level=os.environ.get("LOG_LEVEL", "info"),
         )
 
@@ -191,17 +181,17 @@ class IngestorAgent:
             registry_url=config.registry_url,
             api_key=config.registry_api_key,
         )
-        self._summarizer = Summarizer(
-            backend=config.summarizer_backend,
-            ollama_url=config.ollama_url,
-            ollama_model=config.ollama_model,
-            anthropic_api_key=config.anthropic_api_key,
+        self._summarizer = Summarizer()
+        self._executor = PlaybookExecutor(
+            execution_mode=config.execution_mode,
+            db_conn=self._db._conn,
         )
         self._dispatcher = Dispatcher(
             registry_client=self._registry_client,
-            routing=config.routing,
+            node_role=config.node_role,
             api_key=os.environ.get("MCP_API_KEY", ""),
             node_hostname=config.node_hostname,
+            executor=self._executor,
         )
 
         self._collectors: list[BaseCollector] = self._build_collectors()
@@ -264,26 +254,8 @@ class IngestorAgent:
             chunks = chunks[: self.config.max_chunks_per_cycle]
         result.chunks_created = len(chunks)
 
-        # 3. Summarize
-        if self.config.summarize_enabled:
-            summarized = await self._summarizer.summarize_batch(chunks)
-        else:
-            from ingestor.pipeline.scorer import classify_chunk, score_chunk
-            from ingestor.pipeline.summarizer import SummarizedChunk
-            from ingestor.pipeline.summarizer import _timestamp_range, _extractive_summary  # noqa: PLC0415
-            summarized = []
-            for ch in chunks:
-                es = _extractive_summary(ch)
-                summarized.append(SummarizedChunk(
-                    summary=es["summary"],
-                    key_facts=es["key_facts"],
-                    recommended_action=es["recommended_action"],
-                    score=score_chunk(ch),
-                    classification=classify_chunk(ch),
-                    sources=list(ch.sources),
-                    timestamp_range=_timestamp_range(ch),
-                    source_chunk=ch,
-                ))
+        # 3. Summarize (extractive only — no LLM calls)
+        summarized = await self._summarizer.summarize_batch(chunks)
 
         # 4. Dispatch
         dispatch_results = await self._dispatcher.dispatch_batch(summarized)

@@ -91,13 +91,9 @@ class FileCollector(BaseCollector):
                 None, self._read_file, path_str, state["offset"]
             )
             self._file_state[path_str] = {
-                "offset": state["offset"] + sum(
-                    len(line.encode()) + 1 for line in items
-                ) if items else state["offset"],
+                "offset": self._last_offset,
                 "inode": current_inode,
             }
-            # Re-read actual offset from file after reading
-            self._file_state[path_str]["offset"] = self._last_offset
             all_items.extend(items)
 
         self._cursor_str = json.dumps(self._file_state)

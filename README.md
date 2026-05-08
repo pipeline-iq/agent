@@ -1,6 +1,41 @@
 # Ingestor Agent
 
-The **ingestor-agent** runs on every app node in the pipeline-iq fleet.  It
+## Install
+
+**Linux / macOS** — one command, run as root (Linux) or with sudo (macOS):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pipeline-iq/agent/main/install.sh | \
+  REGISTRY_URL=https://registry.yourfacility.com bash
+```
+
+**Windows** — one command, run as Administrator in PowerShell:
+
+```powershell
+$env:REGISTRY_URL="https://registry.yourfacility.com"
+iwr -useb https://raw.githubusercontent.com/pipeline-iq/agent/main/install.ps1 | iex
+```
+
+That's it. The installer:
+- Detects your OS (Linux → systemd, macOS → launchd, Windows → NSSM)
+- Installs Python 3.11+ if missing (via apt/dnf/Homebrew/Chocolatey)
+- `git clone` + `pip install` from source into an isolated virtualenv
+- Writes `/opt/pipeline-iq-agent/.env` (or `C:\PipelineIQ\pipeline-iq-agent\.env`)
+- Registers and starts the background service automatically
+- Health-checks the HTTP API before finishing
+
+**Optional env vars:**
+```bash
+REGISTRY_URL=...        # required — pipeline-iq registry endpoint
+MCP_API_KEY=...         # optional
+ANTHROPIC_API_KEY=...   # optional — enables Claude-based summarisation
+AGENT_ID=...            # default: hostname
+HTTP_PORT=8300          # default: 8300
+```
+
+---
+
+The **pipeline-iq-agent** runs on every app node in the pipeline-iq fleet.  It
 collects raw data (logs, metrics, events), pre-summarizes them locally, and
 routes the compact payloads to the correct MCP server via the pipeline-iq
 capabilities registry.
@@ -38,7 +73,7 @@ App node
                 │
                 ▼
   ┌─────────────────────────────┐
-  │  Summarizer                 │  Ollama → Claude → extractive fallback
+  │  Summarizer                 │  extractive (no LLM)
   └─────────────┬───────────────┘
                 │  list[SummarizedChunk]
                 ▼
@@ -82,21 +117,14 @@ Then POSTs the summarized payload to `{address}:{port}/mcp/message`.
 
 ---
 
-## Summarization Backends
+## Summarization
 
-The summarizer tries backends in order and **never raises**:
+All summarization is **extractive** — no LLM, no GPU, no external API calls.
 
-1. **Ollama** (default) — local Llama model via `POST /api/generate`.
-   Fast, free, no internet required.  Set `OLLAMA_URL` and `OLLAMA_MODEL`.
-
-2. **Claude** — Anthropic Claude Haiku via the Messages API.
-   Used when Ollama is unavailable and `ANTHROPIC_API_KEY` is set.
-
-3. **Extractive fallback** — pure string extraction, no LLM needed.
-   Takes the first + last line per source group, plus all error/exception
-   lines, truncated to 500 chars.
-
-Select the starting backend with `SUMMARIZER_BACKEND=ollama|claude|none`.
+The summarizer takes the first + last line per source group, plus all
+error/exception lines, truncated to 500 chars.  This is safe to run
+alongside GPU-intensive workloads (render farms, ML training) with zero
+resource contention.
 
 ---
 
@@ -282,7 +310,7 @@ ingestor run-once
 Example crontab entry (every 5 minutes):
 
 ```
-*/5 * * * * /opt/ingestor-agent/venv/bin/ingestor run-once >> /var/log/ingestor-cron.log 2>&1
+*/5 * * * * /opt/pipeline-iq-agent/venv/bin/ingestor run-once >> /var/log/ingestor-cron.log 2>&1
 ```
 
 ---
@@ -329,10 +357,7 @@ IAM role lacks permissions, or if the network is unreachable.
 | `REGISTRY_URL` | `http://localhost:8200` | pipeline-iq registry |
 | `REGISTRY_API_KEY` | — | Registry API key |
 | `MCP_API_KEY` | — | MCP server API key |
-| `SUMMARIZER_BACKEND` | `ollama` | `ollama`, `claude`, or `none` |
-| `OLLAMA_URL` | `http://localhost:11434` | Ollama base URL |
-| `OLLAMA_MODEL` | `llama3:8b` | Ollama model tag |
-| `ANTHROPIC_API_KEY` | — | Claude API key |
+
 | `ENABLED_COLLECTORS` | `journald,file,metrics` | Comma-separated |
 | `FILE_GLOBS` | `/var/log/app/*.log` | Semicolon-separated globs |
 | `RUN_INTERVAL_SECONDS` | `60` | Cycle interval |
@@ -351,8 +376,18 @@ IAM role lacks permissions, or if the network is unreachable.
 # Create virtualenv
 python3 -m venv .venv
 source .venv/bin/activate
+
+# Core install (metrics, file, journald, syslog collectors)
 pip install -r requirements.txt
 pip install -e .
+
+# With CloudWatch support
+pip install -r requirements-cloudwatch.txt
+pip install -e ".[cloudwatch]"
+
+# Full dev install
+pip install -r requirements-dev.txt
+pip install -e ".[dev]"
 
 # Copy example env
 cp .env.example .env
@@ -370,3 +405,7 @@ ingestor tail
 # Preview dispatch payload without sending
 ingestor test-dispatch
 ```
+
+---
+
+*Part of the Pipeline-IQ AIOps platform. See [full architecture](../pipeline-iq/ARCHITECTURE.md).*

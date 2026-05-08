@@ -1,0 +1,10 @@
+---
+flamenco_port: 8080
+deadline_port: 8082
+tractor_port: 8004
+license_server_host: localhost
+license_server_port: 5053
+
+# Override defaults — set these in inventory or extra-vars
+render_manager_url: ""
+nfs_mount_points: []

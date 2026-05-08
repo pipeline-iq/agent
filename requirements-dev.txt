@@ -1,0 +1,5 @@
+# Development / full install (all optional backends)
+-r requirements.txt
+-r requirements-cloudwatch.txt
+pytest>=8.0.0
+pytest-asyncio>=0.23.0

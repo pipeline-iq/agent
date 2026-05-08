@@ -1,0 +1,209 @@
+---
+# ingestor-discover — auto-detect what's running on this node
+# Sets facts used by the ingestor role to configure collectors
+
+- name: Detect render farm manager
+  block:
+    - name: Check Flamenco manager
+      uri:
+        url: "http://localhost:{{ flamenco_port | default(8080) }}/api/v3/version"
+        timeout: 3
+      register: flamenco_check
+      ignore_errors: true
+
+    - name: Check Deadline web service
+      uri:
+        url: "http://localhost:{{ deadline_port | default(8082) }}/api/jobs?limit=1"
+        timeout: 3
+      register: deadline_check
+      ignore_errors: true
+
+    - name: Check Tractor
+      uri:
+        url: "http://localhost:{{ tractor_port | default(8004) }}/Tractor/monitor"
+        timeout: 3
+      register: tractor_check
+      ignore_errors: true
+
+    - name: Set render manager facts
+      set_fact:
+        detected_render_manager: >-
+          {{ 'flamenco' if flamenco_check.status == 200 else
+             'deadline' if deadline_check.status == 200 else
+             'tractor' if tractor_check.status == 200 else
+             'none' }}
+        detected_flamenco_url: "http://localhost:{{ flamenco_port | default(8080) }}"
+        detected_deadline_url: "http://localhost:{{ deadline_port | default(8082) }}"
+  tags: [discover, render]
+
+- name: Detect license server
+  block:
+    - name: Check rlmstat binary
+      command: which rlmstat
+      register: rlmstat_check
+      ignore_errors: true
+      changed_when: false
+
+    - name: Check lmstat binary
+      command: which lmstat
+      register: lmstat_check
+      ignore_errors: true
+      changed_when: false
+
+    - name: Check license server port (RLM default 5053)
+      wait_for:
+        host: "{{ license_server_host | default('localhost') }}"
+        port: "{{ license_server_port | default(5053) }}"
+        timeout: 3
+      register: rlm_port_check
+      ignore_errors: true
+
+    - name: Check license server port (FlexNet default 27000)
+      wait_for:
+        host: "{{ license_server_host | default('localhost') }}"
+        port: 27000
+        timeout: 3
+      register: flexnet_port_check
+      ignore_errors: true
+
+    - name: Set license facts
+      set_fact:
+        detected_license_server: >-
+          {{ 'rlm' if (rlmstat_check.rc == 0 or rlm_port_check is not failed) else
+             'flexnet' if (lmstat_check.rc == 0 or flexnet_port_check is not failed) else
+             'none' }}
+        license_collector_enabled: >-
+          {{ rlmstat_check.rc == 0 or lmstat_check.rc == 0 or
+             rlm_port_check is not failed or flexnet_port_check is not failed }}
+  tags: [discover, license]
+
+- name: Detect storage and NFS mounts
+  block:
+    - name: Read /proc/mounts for NFS entries
+      command: grep -E "^[^ ]+ [^ ]+ nfs" /proc/mounts
+      register: nfs_mounts
+      ignore_errors: true
+      changed_when: false
+
+    - name: Check disk usage on /
+      command: df -h /
+      register: root_disk
+      changed_when: false
+
+    - name: Find large log directories
+      find:
+        paths: ["/var/log", "/opt", "/mnt", "/nas", "/render"]
+        patterns: ["*.log"]
+        recurse: false
+        file_type: directory
+      register: log_dirs
+      ignore_errors: true
+
+    - name: Set storage facts
+      set_fact:
+        detected_nfs_mounts: "{{ nfs_mounts.stdout_lines | default([]) }}"
+        nfs_collector_enabled: "{{ nfs_mounts.rc == 0 and nfs_mounts.stdout != '' }}"
+        detected_log_dirs: "{{ log_dirs.files | map(attribute='path') | list }}"
+  tags: [discover, storage]
+
+- name: Detect log sources
+  block:
+    - name: Check systemd/journald
+      command: systemctl is-active systemd-journald
+      register: journald_check
+      ignore_errors: true
+      changed_when: false
+
+    - name: Check syslog file
+      stat:
+        path: "{{ item }}"
+      register: syslog_stat
+      loop:
+        - /var/log/syslog
+        - /var/log/messages
+      ignore_errors: true
+
+    - name: Find render output directories
+      find:
+        paths: ["/tmp", "/mnt", "/nas", "/render", "/opt"]
+        patterns: ["render*", "frames*", "output*"]
+        file_type: directory
+        recurse: false
+      register: render_dirs
+      ignore_errors: true
+
+    - name: Find application log globs
+      find:
+        paths: ["/var/log", "/opt"]
+        patterns: ["*.log"]
+        recurse: true
+        depth: 3
+      register: app_logs
+      ignore_errors: true
+
+    - name: Set log source facts
+      set_fact:
+        journald_enabled: "{{ journald_check.rc == 0 }}"
+        syslog_path: >-
+          {{ '/var/log/syslog' if (syslog_stat.results[0].stat.exists | default(false)) else
+             '/var/log/messages' if (syslog_stat.results[1].stat.exists | default(false)) else
+             '' }}
+        syslog_enabled: >-
+          {{ syslog_stat.results[0].stat.exists | default(false) or
+             syslog_stat.results[1].stat.exists | default(false) }}
+        detected_render_dirs: "{{ render_dirs.files | map(attribute='path') | list }}"
+  tags: [discover, logs]
+
+- name: Detect AWS/CloudWatch
+  block:
+    - name: Check AWS instance metadata
+      uri:
+        url: http://169.254.169.254/latest/meta-data/instance-id
+        timeout: 2
+      register: aws_check
+      ignore_errors: true
+
+    - name: Check AWS CLI
+      command: which aws
+      register: aws_cli_check
+      ignore_errors: true
+      changed_when: false
+
+    - name: Set AWS facts
+      set_fact:
+        on_aws: "{{ aws_check.status == 200 }}"
+        cloudwatch_enabled: "{{ aws_check.status == 200 and aws_cli_check.rc == 0 }}"
+  tags: [discover, aws]
+
+- name: Build enabled collectors list
+  set_fact:
+    auto_enabled_collectors: >-
+      {{
+        (['journald'] if journald_enabled else []) +
+        (['syslog'] if syslog_enabled else []) +
+        (['file'] if (detected_log_dirs | length > 0) else []) +
+        (['metrics'] | list) +
+        (['cloudwatch'] if cloudwatch_enabled else [])
+      }}
+    auto_file_globs: >-
+      {{
+        (['/var/log/app/*.log', '/var/log/nginx/*.log'] +
+         detected_log_dirs | map('regex_replace', '$', '/*.log') | list)
+        | unique | join(',')
+      }}
+  tags: [discover]
+
+- name: Display discovery results
+  debug:
+    msg: |
+      ═══ Ingestor Auto-Discovery Results ═══
+      Render manager : {{ detected_render_manager }}
+      License server : {{ detected_license_server }}
+      NFS mounts     : {{ detected_nfs_mounts | length }} found
+      Journald       : {{ journald_enabled }}
+      Syslog         : {{ syslog_enabled }} ({{ syslog_path }})
+      On AWS         : {{ on_aws }}
+      CloudWatch     : {{ cloudwatch_enabled }}
+      ────────────────────────────────────────
+      Enabled collectors: {{ auto_enabled_collectors | join(', ') }}
+  tags: [discover]

@@ -1,12 +1,57 @@
 ---
-# handlers/main.yml — ingestor role
+# handlers/main.yml — cross-platform ingestor service handlers
+
+# ── Linux / systemd ──────────────────────────────────────────────────────────
 
 - name: reload systemd
   ansible.builtin.systemd:
     daemon_reload: true
+  listen: reload systemd
 
-- name: restart ingestor
+- name: restart ingestor linux
   ansible.builtin.systemd:
     name: ingestor
     state: restarted
     daemon_reload: true
+  listen: restart ingestor linux
+
+- name: stop ingestor linux
+  ansible.builtin.systemd:
+    name: ingestor
+    state: stopped
+  listen: stop ingestor linux
+
+# ── macOS / launchd ──────────────────────────────────────────────────────────
+
+- name: restart ingestor macos
+  ansible.builtin.command: >
+    launchctl kickstart -k system/com.pipeline-iq.ingestor
+  failed_when: false
+  listen: restart ingestor macos
+
+- name: stop ingestor macos
+  ansible.builtin.command: >
+    launchctl unload /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist
+  failed_when: false
+  listen: stop ingestor macos
+
+- name: reload ingestor macos plist
+  ansible.builtin.command: >
+    launchctl unload /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist &&
+    launchctl load -w /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist
+  failed_when: false
+  listen: reload ingestor macos
+
+# ── Windows / NSSM ───────────────────────────────────────────────────────────
+
+- name: restart ingestor windows
+  ansible.windows.win_service:
+    name: "{{ win_service_name }}"
+    state: restarted
+  listen: restart ingestor windows
+
+- name: stop ingestor windows
+  ansible.windows.win_service:
+    name: "{{ win_service_name }}"
+    state: stopped
+  listen: stop ingestor windows

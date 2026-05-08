@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchDaemon plist for Pipeline-IQ Ingestor Agent
+  Installed to: /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist
+  Managed by:   Ansible (ingestor role)
+
+  Manage manually:
+    launchctl load   -w /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist
+    launchctl unload -w /Library/LaunchDaemons/com.pipeline-iq.ingestor.plist
+    launchctl list com.pipeline-iq.ingestor
+-->
+<plist version="1.0">
+<dict>
+
+    <!-- Service identity -->
+    <key>Label</key>
+    <string>com.pipeline-iq.ingestor</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>{{ macos_venv_dir }}/bin/ingestor</string>
+        <string>start</string>
+    </array>
+
+    <!-- Working directory and env file -->
+    <key>WorkingDirectory</key>
+    <string>{{ macos_install_dir }}</string>
+
+    <!-- Source the .env file via a wrapper so launchd picks up vars -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>DOTENV_PATH</key>
+        <string>{{ macos_install_dir }}/.env</string>
+        <key>PATH</key>
+        <string>{{ macos_venv_dir }}/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+        <!-- Inline key vars so the daemon works even if python-dotenv is absent -->
+        <key>AGENT_ID</key>
+        <string>{{ agent_id | default(inventory_hostname) }}</string>
+        <key>REGISTRY_URL</key>
+        <string>{{ registry_url }}</string>
+        <key>HTTP_PORT</key>
+        <string>{{ ingestor_http_port | default(8300) }}</string>
+        <key>DB_PATH</key>
+        <string>{{ macos_data_dir }}/ingestor.db</string>
+        <key>LOG_LEVEL</key>
+        <string>{{ log_level | default('info') }}</string>
+        <key>RUN_INTERVAL_SECONDS</key>
+        <string>{{ run_interval_seconds | default(60) }}</string>
+    </dict>
+
+    <!-- Logging -->
+    <key>StandardOutPath</key>
+    <string>/var/log/ingestor/ingestor.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/ingestor/ingestor.err.log</string>
+
+    <!-- Lifecycle -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <!-- Restart if the process exits non-zero -->
+        <key>SuccessfulExit</key>
+        <false/>
+        <!-- Restart on crash -->
+        <key>Crashed</key>
+        <true/>
+    </dict>
+
+    <!-- Throttle rapid restart loops (10 s) -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <!-- Run as root (daemon context); mirrors systemd User=ingestor -->
+    <key>UserName</key>
+    <string>root</string>
+
+    <!-- Session type: system-level daemon -->
+    <key>SessionCreate</key>
+    <false/>
+
+</dict>
+</plist>
